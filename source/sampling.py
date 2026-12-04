@@ -5,6 +5,7 @@ import numpy as np
 from tqdm import tqdm
 
 from source.TORCH_OBJECTS import *
+from source.run_logging import record_anytime
 
 AUG_S = 8  # Number of augmentations
 
@@ -120,6 +121,8 @@ def run_sampling(grouped_actor, instance_data, problem_size, config, get_episode
                         :best_solutions_iter.shape[1]] = best_solutions_iter.int().cpu()
 
 
+                record_anytime(config, episode * config.batch_size, iter + 1, t_start, -max_reward,
+                               AUG_S * problem_size * (iter + 1))
                 if time.time() - t_start > config.max_runtime:
                     break
 

@@ -20,6 +20,8 @@ from source.eas_emb import run_eas_emb
 from source.eas_lay import run_eas_lay
 from source.eas_tab import run_eas_tab
 from source.sampling import run_sampling
+from source.nacs import run_nacs
+from source import run_logging
 from source.tsp.grouped_actors import ACTOR as TSP_ACTOR
 from source.tsp.read_data import read_instance_pkl as TSP_read_instance_pkl
 from source.tsp.utilities import augment_and_repeat_episode_data as TSP_augment_and_repeat_episode_data
@@ -58,7 +60,36 @@ def get_config():
 
     parser.add_argument('-output_path', default="", type=str)
 
+    # Reproducibility / logging (added for the NACS project)
+    parser.add_argument('-seed', default=-1, type=int, help="RNG seed (-1: unseeded, as in the original code)")
+    parser.add_argument('-run_dir', default="", type=str, help="Explicit output directory (overrides -output_path)")
+    parser.add_argument('-arm', default="", type=str, help="Experiment arm name written to the CSVs")
+    parser.add_argument('-refs', default="", type=str, help="CSV of reference costs (instance_id,cost) for gaps")
+    parser.add_argument('-ckpt_every', default=10, type=int, help="Anytime checkpoint every k iterations")
+
+    # NACS parameters (param_lr / param_lambda above are the level-1 lr and IL weight)
+    parser.add_argument('-adapter', default="lora", type=str, help="lora, lay or emb")
+    parser.add_argument('-schedule', default="", type=str,
+                        help="Iterations per level, OUTERMOST FIRST, e.g. '10,20' (default: max_iter, i.e. flat)")
+    parser.add_argument('-lora_r', default=8, type=int)
+    parser.add_argument('-lora_alpha', default=16.0, type=float)
+    parser.add_argument('-inherit_incumbent', default=0, type=int)
+    parser.add_argument('-inherit_optimizer_state', default=1, type=int)
+    parser.add_argument('-child_init', default="fork", type=str, help="fork, shared (no fork) or fresh")
+    parser.add_argument('-back_mode', default="il", type=str, help="il, merge, il+merge or none")
+    parser.add_argument('-K_back', default=1, type=int)
+    parser.add_argument('-lr_back', default=-1.0, type=float, help="-1: same as param_lr")
+    parser.add_argument('-tau', default=0.5, type=float, help="merge step size")
+    parser.add_argument('-flat_segments', default=10, type=int, help="segments for the diversity diagnostic (L=1)")
+
     config = parser.parse_args()
+    config.schedule = [int(x) for x in config.schedule.split(",")] if config.schedule else [config.max_iter]
+    if config.method == "nacs":
+        config.max_iter = int(np.prod(config.schedule))
+    if config.lr_back < 0:
+        config.lr_back = config.param_lr
+    config.inherit_incumbent = bool(config.inherit_incumbent)
+    config.inherit_optimizer_state = bool(config.inherit_optimizer_state)
 
     return config
 
@@ -134,11 +165,19 @@ def read_instance_data(config):
 
 def search(run_id, config, tuning=False):
     # Creating output directories
-    if config.output_path == "":
-        config.output_path = os.getcwd()
-    now = datetime.datetime.now()
-    config.output_path = os.path.join(config.output_path, "runs", f"run_{now.day}.{now.month}.{now.year}_{run_id}")
-    os.makedirs(os.path.join(config.output_path))
+    if config.run_dir:
+        config.output_path = config.run_dir
+        os.makedirs(config.output_path, exist_ok=True)
+    else:
+        if config.output_path == "":
+            config.output_path = os.getcwd()
+        now = datetime.datetime.now()
+        config.output_path = os.path.join(config.output_path, "runs", f"run_{now.day}.{now.month}.{now.year}_{run_id}")
+        os.makedirs(os.path.join(config.output_path))
+    if config.seed >= 0:
+        np.random.seed(config.seed)
+        torch.manual_seed(config.seed)
+    run_logging.init_anytime(config)
 
     # Create logger and log run parameters
     logging.basicConfig(
@@ -177,6 +216,8 @@ def search(run_id, config, tuning=False):
         start_search_fn = run_eas_lay
     elif config.method.startswith("eas-tab"):
         start_search_fn = run_eas_tab
+    elif config.method == "nacs":
+        start_search_fn = run_nacs
     else:
         raise NotImplementedError("Unknown search method")
 
@@ -198,12 +239,14 @@ def search(run_id, config, tuning=False):
 
     logging.info(f"Mean costs: {np.mean(perf)}")
     logging.info(f"Runtime: {runtime}")
-    logging.info("MEM: " + str(cutorch.max_memory_cached(
-        0) / 1024 / 1024))  # TODO update to torch.max_memory_reserved
+    logging.info("MEM: " + str(cutorch.max_memory_reserved(0) / 1024 / 1024))
     logging.info(f"Nb. instances: {len(perf)}")
 
     pickle.dump([runtime, perf],
                 open(os.path.join(config.output_path, "results.pkl"), 'wb'))
+    meta = run_logging.write_outputs(config, perf, runtime)
+    if meta.get("mean_gap") is not None:
+        logging.info(f"Mean gap: {100 * meta['mean_gap']:.4f}%")
 
     return np.mean(perf)
 

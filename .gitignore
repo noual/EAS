@@ -1,0 +1,5 @@
+__pycache__/
+.pytest_cache/
+# large outputs live on /mnt/volatile/users/nlallouet/nacs (symlinked)
+runs
+runs/

@@ -7,6 +7,7 @@ from tqdm import tqdm
 
 from source.MODEL_HYPER_PARAMS import *  # NOTE : You much edit HYPER_PARAMS to match the model you are loading
 from source.TORCH_OBJECTS import *
+from source.run_logging import record_anytime
 
 AUG_S = 8  # Number of augmentations
 
@@ -137,6 +138,9 @@ def run_eas_emb(grouped_actor, instance_data, problem_size, config, get_episode_
                                                    iter_best_k.unsqueeze(2).expand(-1, -1, solutions.shape[2])).squeeze(
                     1)
                 incumbent_solutions[:, :best_solutions_iter.shape[1]] = best_solutions_iter
+
+            record_anytime(config, episode * config.batch_size, iter + 1, t_start, -max_reward,
+                           AUG_S * problem_size * (iter + 1))
 
             # LEARNING - Actor
             # Use the same reinforcement learning method as during the training of the model to update the

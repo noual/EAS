@@ -27,9 +27,26 @@ THE SOFTWARE.
 import torch
 
 use_cuda = torch.cuda.is_available()
+device = torch.device("cuda" if use_cuda else "cpu")
 
-FloatTensor = torch.cuda.FloatTensor if use_cuda else torch.FloatTensor
-LongTensor = torch.cuda.LongTensor if use_cuda else torch.LongTensor
-ByteTensor = torch.cuda.ByteTensor if use_cuda else torch.ByteTensor
-BoolTensor = torch.cuda.BoolTensor if use_cuda else torch.BoolTensor
+# Port to PyTorch >= 2: the legacy torch.cuda.*Tensor(data) constructors are deprecated.
+# These functions keep the original call sites unchanged (all of them pass array data).
+
+
+def FloatTensor(data):
+    return torch.as_tensor(data, dtype=torch.float32, device=device)
+
+
+def LongTensor(data):
+    return torch.as_tensor(data, dtype=torch.int64, device=device)
+
+
+def ByteTensor(data):
+    return torch.as_tensor(data, dtype=torch.uint8, device=device)
+
+
+def BoolTensor(data):
+    return torch.as_tensor(data, dtype=torch.bool, device=device)
+
+
 Tensor = FloatTensor

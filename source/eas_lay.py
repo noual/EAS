@@ -9,6 +9,7 @@ from tqdm import tqdm
 
 from source.MODEL_HYPER_PARAMS import *  # NOTE : You much edit HYPER_PARAMS to match the model you are loading
 from source.TORCH_OBJECTS import *
+from source.run_logging import record_anytime
 from source.cvrp.grouped_actors import multi_head_attention as multi_head_attention_CVRP
 from source.cvrp.grouped_actors import reshape_by_heads as reshape_by_heads_CVRP
 from source.tsp.grouped_actors import multi_head_attention as multi_head_attention_TSP
@@ -134,8 +135,8 @@ class prob_calc_added_layers_TSP(nn.Module):
         self.new_2 = nn.Parameter(torch.zeros((batch_s, HEAD_NUM * KEY_DIM, HEAD_NUM * KEY_DIM), requires_grad=True))
         self.new_bias_2 = nn.Parameter(torch.zeros((batch_s, 1, HEAD_NUM * KEY_DIM), requires_grad=True))
 
-        torch.nn.init.xavier_uniform(self.new)
-        torch.nn.init.xavier_uniform(self.new_bias)
+        torch.nn.init.xavier_uniform_(self.new)
+        torch.nn.init.xavier_uniform_(self.new_bias)
 
         self.multi_head_combine = nn.Linear(HEAD_NUM * KEY_DIM, EMBEDDING_DIM)
 
@@ -366,6 +367,9 @@ def run_eas_lay(grouped_actor, instance_data, problem_size, config, get_episode_
                     1)
                 incumbent_solutions[:, :best_solutions_iter.shape[1]] = best_solutions_iter
 
+            record_anytime(config, episode * config.batch_size, iter + 1, t_start, -max_reward,
+                           AUG_S * problem_size * (iter + 1))
+
             # LEARNING - Actor
             # Use the same reinforcement learning method as during the training of the model
             # to update only the weights of the newly added layers
@@ -386,8 +390,6 @@ def run_eas_lay(grouped_actor, instance_data, problem_size, config, get_episode_
             optimizer.zero_grad()
             loss.backward()
             optimizer.step()
-
-            print(max_reward)
 
             if time.time() - t_start > config.max_runtime:
                 break
