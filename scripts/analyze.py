@@ -174,6 +174,7 @@ def plot_curves(anyt, s, xcol, path, title_suffix, arms=CORE):
     grid = np.linspace(xmin, xmax, 120)
     curves = mean_curve(anyt, arms, s, xcol, grid)
     fig, ax = plt.subplots(figsize=(7.2, 4.2), dpi=150)
+    ends = []
     for arm in arms:
         if arm not in curves:
             continue
@@ -181,9 +182,7 @@ def plot_curves(anyt, s, xcol, path, title_suffix, arms=CORE):
         ax.plot(grid, y, color=COLORS.get(arm, TEXT2), lw=2, label=arm)
         last = np.where(~np.isnan(y))[0]
         if len(last):
-            i = last[-1]
-            ax.annotate(arm, (grid[i], y[i]), xytext=(4, 0), textcoords="offset points", va="center",
-                        fontsize=7.5, color=TEXT)
+            ends.append([y[last[-1]], arm, grid[last[-1]]])
     ax.set_xlabel("sampled solutions per instance" if xcol == "budget_samples" else "wall-clock per batch (s)",
                   color=TEXT2)
     ax.set_ylabel("mean gap to HGS (%)", color=TEXT2)
@@ -196,7 +195,16 @@ def plot_curves(anyt, s, xcol, path, title_suffix, arms=CORE):
     ax.tick_params(colors=TEXT2, labelsize=8)
     lo = np.nanmin([np.nanmin(c) for c in curves.values()])
     hi = np.nanmax([np.nanpercentile(c, 90) for c in curves.values()])
-    ax.set_ylim(lo - 0.05 * (hi - lo), hi)
+    pad = 0.06 * (hi - lo) if hi > lo else 0.1
+    ax.set_ylim(lo - pad, hi + pad)
+    # end labels, pushed apart so they never overlap (min spacing ~ 4.5% of the axis height)
+    ends.sort(key=lambda e: e[0])
+    gap = 0.045 * (hi - lo + 2 * pad)
+    for k in range(1, len(ends)):
+        ends[k][0] = max(ends[k][0], ends[k - 1][0] + gap)
+    for ylab, arm, xend in ends:
+        ax.annotate(arm, (xend, ylab), xytext=(4, 0), textcoords="offset points", va="center",
+                    fontsize=7.5, color=TEXT)
     ax.set_xlim(grid[0], grid[-1] * 1.12)
     ax.legend(frameon=False, fontsize=8, loc="upper right")
     fig.tight_layout()
