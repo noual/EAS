@@ -11,8 +11,9 @@ studies live in an sqlite DB and resume):
   P4  scaling budget: 1,000 iterations on Pilot B for EAS-LoRA, EAS-Lay, restarts, best NACS
   P5  analysis (scripts/analyze.py)
 
-GPU policy: a job only starts on a GPU that runs no other user's process; one job per GPU.
-Other users' processes that appear during a job are recorded in run_dir/contention.json.
+GPU policy: GPUs are shared with other users. A job starts on a GPU when none of our jobs is
+on it and it has at least the job's memory requirement free (mem_mb, per instance set);
+other users' processes seen during a job are recorded in run_dir/contention.json.
 """
 import argparse
 import json
@@ -37,16 +38,18 @@ MODEL = "trained_models/CVRP_100/ACTOR_state_dic.pt"
 ME = os.getuid()
 
 SETS = {
-    "A": dict(path="instances/cvrp/vrp100_test_seed1234.pkl", n=256, batch=64,
+    # mem_mb: GPU memory to have free before starting a job (measured peak of the original
+    # EAS-Lay, the most memory-hungry arm: ~19 GB for 64 x CVRP100, ~35 GB for 32 x CVRP200)
+    "A": dict(path="instances/cvrp/vrp100_test_seed1234.pkl", n=256, batch=64, mem_mb=22000,
               refs="refs/hgs_vrp100_test_seed1234_first256.csv"),
-    "B": dict(path="instances/cvrp/vrp200_test_small_seed1235.pkl", n=256, batch=32,
+    "B": dict(path="instances/cvrp/vrp200_test_small_seed1235.pkl", n=256, batch=32, mem_mb=39000,
               refs="refs/hgs_vrp200_test_small_seed1235_first256.csv"),
     # scaling budget (1,000 iterations): first 128 instances of Pilot B, to bound compute
-    "Bscale": dict(path="instances/cvrp/vrp200_test_small_seed1235.pkl", n=128, batch=32,
+    "Bscale": dict(path="instances/cvrp/vrp200_test_small_seed1235.pkl", n=128, batch=32, mem_mb=39000,
                    refs="refs/hgs_vrp200_test_small_seed1235_first256.csv"),
-    "V100": dict(path="instances/cvrp/val/vrp100_val_seed4321.pkl", n=64, batch=64,
+    "V100": dict(path="instances/cvrp/val/vrp100_val_seed4321.pkl", n=64, batch=64, mem_mb=22000,
                  refs="refs/hgs_vrp100_val_seed4321.csv"),
-    "V200": dict(path="instances/cvrp/val/vrp200_val_seed4322.pkl", n=64, batch=32,
+    "V200": dict(path="instances/cvrp/val/vrp200_val_seed4322.pkl", n=64, batch=32, mem_mb=39000,
                  refs="refs/hgs_vrp200_val_seed4322.csv"),
 }
 SEEDS = [0, 1, 2]
@@ -86,9 +89,31 @@ def set_status(**kw):
 
 def _smi(query, kind="gpu"):
     flag = "--query-gpu" if kind == "gpu" else "--query-compute-apps"
-    out = subprocess.run(["nvidia-smi", f"{flag}={query}", "--format=csv,noheader,nounits"],
-                         capture_output=True, text=True, timeout=60).stdout
-    return [[x.strip() for x in line.split(",")] for line in out.strip().splitlines() if line.strip()]
+    r = subprocess.run(["nvidia-smi", f"{flag}={query}", "--format=csv,noheader,nounits"],
+                       capture_output=True, text=True, timeout=60)
+    if r.returncode != 0:  # e.g. "Failed to initialize NVML: Driver/library version mismatch"
+        raise RuntimeError(f"nvidia-smi rc={r.returncode}: {(r.stdout + r.stderr).strip()[:200]}")
+    return [[x.strip() for x in line.split(",")] for line in r.stdout.strip().splitlines() if line.strip()]
+
+
+_nvml_warned = False
+
+
+def gpu_free_mb():
+    """{gpu_index: free MB}. Falls back to the CUDA runtime (cudaMemGetInfo) when NVML is unusable,
+    which happens after a driver upgrade until the kernel module is reloaded."""
+    global _nvml_warned
+    try:
+        return {int(i): float(f) for i, f in _smi("index,memory.free")}
+    except Exception as e:
+        if not _nvml_warned:
+            log("nvidia-smi unusable, reading free memory through CUDA instead:", e)
+            _nvml_warned = True
+    code = ("import json, torch; print(json.dumps([torch.cuda.mem_get_info(i)[0] / 2 ** 20 "
+            "for i in range(torch.cuda.device_count())]))")
+    r = subprocess.run([PY, "-c", code], capture_output=True, text=True, timeout=300,
+                       env=dict(os.environ, CUDA_DEVICE_ORDER="PCI_BUS_ID"))
+    return {i: v for i, v in enumerate(json.loads(r.stdout.strip().splitlines()[-1]))}
 
 
 def _owner(pid):
@@ -120,23 +145,24 @@ class GPUPool:
         self.lock = threading.Lock()
         self.waiting_logged = False
 
-    def acquire(self):
+    def acquire(self, need_mb):
+        """A GPU with none of our jobs on it and at least need_mb of free memory."""
         while True:
             with self.lock:
                 try:
-                    fp = foreign_procs()
+                    free = gpu_free_mb()
                 except Exception as e:
-                    log("nvidia-smi failed:", e)
-                    fp = None
-                if fp is not None:
+                    log("cannot read GPU memory:", repr(e)[:300])
+                    free = None
+                if free is not None:
                     for g in self.gpus:
-                        if g not in self.busy and not fp.get(g):
+                        if g not in self.busy and free.get(g, 0) >= need_mb:
                             self.busy.add(g)
                             self.waiting_logged = False
                             return g
                     if not self.waiting_logged:
-                        log("waiting for a free GPU; other users' processes:",
-                            {g: [(p[1], p[2]) for p in v] for g, v in fp.items() if v})
+                        log(f"waiting for a GPU with {need_mb / 1000:.0f} GB free; free MB now:",
+                            {g: free.get(g) for g in self.gpus}, "ours busy:", sorted(self.busy))
                         set_status(waiting_for_gpu=True)
                         self.waiting_logged = True
             time.sleep(self.poll)
@@ -159,7 +185,7 @@ def make_job(run_dir, set_name, seed, method_args, arm):
     args = ["-problem", "CVRP", "-model_path", MODEL, "-instances_path", s["path"],
             "-nb_instances", str(s["n"]), "-batch_size", str(s["batch"]), "-refs", s["refs"],
             "-seed", str(seed), "-arm", arm, "-run_dir", os.path.join(RUNS, run_dir)] + list(map(str, method_args))
-    return dict(run_dir=os.path.join(RUNS, run_dir), args=args, name=run_dir)
+    return dict(run_dir=os.path.join(RUNS, run_dir), args=args, name=run_dir, mem_mb=s["mem_mb"])
 
 
 def job_done(job):
@@ -170,16 +196,16 @@ def read_meta(job):
     return json.load(open(os.path.join(job["run_dir"], "meta.json")))
 
 
-def run_job(job, retries=3):
+def run_job(job, retries=5):
     if job_done(job):
         return read_meta(job)
     for attempt in range(retries):
-        g = POOL.acquire()
+        g = POOL.acquire(job["mem_mb"])
         os.makedirs(job["run_dir"], exist_ok=True)
         t0 = time.time()
         log(f"[gpu{g}] start {job['name']} (attempt {attempt + 1})")
         env = dict(os.environ, CUDA_VISIBLE_DEVICES=str(g), CUDA_DEVICE_ORDER="PCI_BUS_ID")
-        contention = dict(samples=0, samples_with_foreign=0, max_foreign_mb=0.0, users=[])
+        contention = dict(samples=0, samples_with_foreign=0, max_foreign_mb=0.0, users=[], unmonitored_samples=0)
         try:
             with open(os.path.join(job["run_dir"], "stdout.log"), "w") as out:
                 p = subprocess.Popen([PY, "-W", "ignore", "run_search.py"] + job["args"], cwd=REPO, env=env,
@@ -194,7 +220,7 @@ def run_job(job, retries=3):
                             contention["max_foreign_mb"] = max(contention["max_foreign_mb"], sum(x[2] for x in fp))
                             contention["users"] = sorted(set(contention["users"]) | {x[1] for x in fp})
                     except Exception:
-                        pass
+                        contention["unmonitored_samples"] += 1  # NVML unavailable
                 rc = p.returncode
         finally:
             POOL.release(g)
@@ -491,20 +517,17 @@ if __name__ == "__main__":
     ap.add_argument("--gpus", default="0,1")
     ap.add_argument("--phases", default="P0,P1,P3,P4,P5")  # P1 includes P2
     ap.add_argument("--smoke", action="store_true", help="tiny end-to-end test, separate output dirs")
-    ap.add_argument("--ignore_foreign", action="store_true", help="do not wait for other users (smoke tests)")
     a = ap.parse_args()
     if a.smoke:
         SMOKE = True
         for k in SETS:
-            SETS[k] = dict(SETS[k], n=4, batch=2)
+            SETS[k] = dict(SETS[k], n=4, batch=2, mem_mb=3000)
         SEEDS, N_TRIALS, BUDGET, SCALE_BUDGET = [0], 2, 20, 40
         SCHEDULES_L2, L3_SCHEDULES, RESTART_KS = ["2,10", "4,5"], [[2, 2, 5]], [2, 4]
         DEFAULT_NACS = dict(DEFAULT_NACS, schedule="2,10")
         RUNS, OPTUNA_DIR, RESULTS = (os.path.join(VOL, "smoke", x) for x in ("runs", "optuna", "results"))
         STATUS = os.path.join(VOL, "smoke", "status.json")
         os.makedirs(os.path.join(VOL, "smoke"), exist_ok=True)
-    if a.ignore_foreign:
-        foreign_procs = lambda: {0: [], 1: []}  # noqa: E731
     POOL = GPUPool([int(g) for g in a.gpus.split(",")], poll=10 if a.smoke else 120)
     phases = a.phases.split(",")
     log("pipeline start", phases)

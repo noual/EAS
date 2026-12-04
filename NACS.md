@@ -90,5 +90,8 @@ nohup setsid $PY scripts/pipeline.py > /mnt/volatile/users/nlallouet/nacs/pipeli
 - Main grid: 200 iterations, seeds 0-2, Pilot A and B. Scaling: 1,000 iterations (outer loop × 5), first
   128 instances of Pilot B (reduced from 256 to bound compute), seeds 0-2, for EAS-LoRA, EAS-Lay,
   restarts and the best NACS variant on Pilot B.
-- A job only starts on a GPU with no other user's process; contention seen during a job is logged in
-  `contention.json` and listed in the summary.
+- Hardware: all experiment runs on `coktailjet` (2× NVIDIA A40, 48 GB), one job per GPU, so that wall-clock
+  numbers come from a single GPU type. The pipeline runs on that machine (it reads `nvidia-smi` locally).
+- GPUs are shared with other users: a job starts on a GPU that runs none of our jobs and has the job's
+  memory requirement free (22 GB for n=100 sets, 39 GB for n=200 sets). Other users' processes seen during
+  a job are logged in `contention.json` and listed in the summary, since they can slow the wall-clock numbers.
