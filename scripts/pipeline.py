@@ -204,7 +204,11 @@ def run_job(job, retries=5):
         os.makedirs(job["run_dir"], exist_ok=True)
         t0 = time.time()
         log(f"[gpu{g}] start {job['name']} (attempt {attempt + 1})")
-        env = dict(os.environ, CUDA_VISIBLE_DEVICES=str(g), CUDA_DEVICE_ORDER="PCI_BUS_ID")
+        # Cap CPU threads: with PyTorch's default (one thread per core) two concurrent jobs oversubscribe
+        # the CPU, and the EAS environment's CPU-indexed index_put (env.py:90) goes from ~0.3 ms to ~28 ms
+        # per decoding step. Results are unaffected (all random draws and float math are on the GPU).
+        env = dict(os.environ, CUDA_VISIBLE_DEVICES=str(g), CUDA_DEVICE_ORDER="PCI_BUS_ID",
+                   OMP_NUM_THREADS="4", MKL_NUM_THREADS="4")
         contention = dict(samples=0, samples_with_foreign=0, max_foreign_mb=0.0, users=[], unmonitored_samples=0)
         try:
             with open(os.path.join(job["run_dir"], "stdout.log"), "w") as out:
@@ -297,6 +301,12 @@ def tune(name, space, n_trials=None, enqueue=None, grid=None):
     os.makedirs(OPTUNA_DIR, exist_ok=True)
     study = optuna.create_study(study_name=name, storage=f"sqlite:///{OPTUNA_DIR}/{name}.db", load_if_exists=True,
                                 direction="minimize", sampler=sampler)
+    # Trials left RUNNING by a killed pipeline are stale (only one pipeline runs at a time): mark them
+    # FAIL so that samplers (notably GridSampler) do not treat their parameters as already evaluated.
+    for t in study.trials:
+        if t.state == optuna.trial.TrialState.RUNNING:
+            study._storage.set_trial_state_values(t._trial_id, state=optuna.trial.TrialState.FAIL)
+            log(f"tune {name}: marked stale running trial {t.number} as failed")
     if enqueue and len(study.trials) == 0:
         for e in enqueue:
             study.enqueue_trial(e)
