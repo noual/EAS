@@ -1,0 +1,12 @@
+{
+ "best_nacs": "nacs-lay",
+ "pilotB_gaps": {
+  "nacs-lay": 0.01552330169560102,
+  "nacs-lora": 0.01824473353875394,
+  "nacs-lora-L3-5-5-8": 0.022641763649554364,
+  "nacs-lora-L3-2-10-10": 0.021799549402250123,
+  "nacs-lora-inherit": 0.018229110752001437,
+  "nacs-lora-back-il": 0.022427062558084365,
+  "nacs-lora-back-il+merge": 0.020660005487425043
+ }
+}
