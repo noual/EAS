@@ -393,12 +393,43 @@ Gaps are relative to HGS (PyHygese, 20 s per CVRP100 / 40 s per CVRP200 instance
 
 ![anytime B seconds](anytime_B_seconds.png)
 
+## Scaling budget (1,000 level-1 iterations, Pilot B)
+
+| set   | arm          |   n_seeds |   gap_pct |   gap_se_pct |   sec_per_batch |   back_share |   back_decodes |   diversity |   contention_runs |   samples_per_inst |
+|:------|:-------------|----------:|----------:|-------------:|----------------:|-------------:|---------------:|------------:|------------------:|-------------------:|
+| B     | eas-lay      |         3 |    0.9782 |       0.0113 |       2891.1045 |       0.0000 |         0.0000 |      0.2032 |                 0 |            1600000 |
+| B     | nacs-lay     |         3 |    1.0352 |       0.0119 |       2913.4807 |       0.0000 |         0.0000 |      0.2095 |                 0 |            1600000 |
+| B     | eas-lora     |         3 |    1.0886 |       0.0077 |       2751.8232 |       0.0000 |         0.0000 |      0.2161 |                 1 |            1600000 |
+| B     | eas-restarts |         3 |    1.9112 |       0.0126 |       2785.4305 |       0.0000 |         0.0000 |      0.5364 |                 1 |            1600000 |
+
+### Paired, equal wall-clock
+
+| set   | arm          | ref          |   seeds |   gap_arm_pct |   gap_ref_pct |   rel_gap_reduction |   win |   tie |   loss |   wilcoxon_p |   truncated_before_first_ckpt |
+|:------|:-------------|:-------------|--------:|--------------:|--------------:|--------------------:|------:|------:|-------:|-------------:|------------------------------:|
+| B     | nacs-lay     | eas-lay      |       3 |        1.0368 |        0.9782 |             -0.0599 |    43 |     0 |     85 |       0.0000 |                             0 |
+| B     | eas-lora     | eas-lay      |       3 |        1.0899 |        0.9901 |             -0.1008 |    46 |     0 |     82 |       0.0000 |                             0 |
+| B     | eas-restarts | eas-lay      |       3 |        1.9158 |        0.9881 |             -0.9389 |     0 |     0 |    128 |       0.0000 |                             0 |
+| B     | eas-lay      | eas-lora     |       3 |        0.9901 |        1.0899 |              0.0916 |    82 |     0 |     46 |       0.0000 |                             0 |
+| B     | nacs-lay     | eas-lora     |       3 |        1.0502 |        1.0898 |              0.0363 |    70 |     0 |     58 |       0.0603 |                             0 |
+| B     | eas-restarts | eas-lora     |       3 |        1.9163 |        1.0892 |             -0.7594 |     0 |     0 |    128 |       0.0000 |                             0 |
+| B     | eas-lay      | eas-restarts |       3 |        0.9881 |        1.9158 |              0.4843 |   128 |     0 |      0 |       0.0000 |                             0 |
+| B     | nacs-lay     | eas-restarts |       3 |        1.0491 |        1.9150 |              0.4522 |   128 |     0 |      0 |       0.0000 |                             0 |
+| B     | eas-lora     | eas-restarts |       3 |        1.0892 |        1.9163 |              0.4316 |   128 |     0 |      0 |       0.0000 |                             0 |
+
+![scale samples](scale_B_samples.png)
+
+![scale seconds](scale_B_seconds.png)
+
 ## GPU contention
 
-No run saw another user's process on its GPU.
+| phase   | set   | arm          |   seed |   contention |   contention_samples |   gpu |
+|:--------|:------|:-------------|-------:|-------------:|---------------------:|------:|
+| scale   | B     | eas-lora     |      2 |           56 |                  374 |     0 |
+| scale   | B     | eas-restarts |      2 |          109 |                  386 |     0 |
 
 ## Go / no-go (plan 4.6)
 
 - **validation-tuned NACS-LoRA (primary)**: at equal wall-clock on Pilot B -> vs eas-lora: -5.3% rel. gap, W/T/L 92/0/164, p=6.8e-09, vs eas-lay: -15.1% rel. gap, W/T/L 44/0/212, p=2e-31, vs eas-lay-orig: -11.3% rel. gap, W/T/L 56/0/200, p=7.4e-23, vs eas-restarts: +19.8% rel. gap, W/T/L 249/0/7, p=2.1e-42. **Go criterion met: False**
 - **best NACS-LoRA variant on Pilot B (nacs-lora-inherit; selected on the test set)**: at equal wall-clock on Pilot B -> vs eas-lora: -6.7% rel. gap, W/T/L 70/0/186, p=8.9e-15, vs eas-lay: -15.0% rel. gap, W/T/L 41/0/215, p=1.4e-31, vs eas-lay-orig: -11.2% rel. gap, W/T/L 62/0/194, p=1.8e-20, vs eas-restarts: +18.9% rel. gap, W/T/L 246/0/10, p=7.7e-42. **Go criterion met: False**
+- Scaling budget (1,000 it., Pilot B, equal wall-clock): NACS beats EAS-LoRA and EAS-Lay (p<0.01, >=10%): **False**
 - No-go check (equal samples, Pilot B): nacs-lora vs eas-restarts p=1.3e-41; nacs-lora-shared vs eas-restarts p=1.7e-42

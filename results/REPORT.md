@@ -12,8 +12,8 @@ On CVRP200 at equal wall-clock, tuned NACS-LoRA has a 5.3% larger relative gap t
   (2 children × 100 iterations), and a merge that copies most of the child back into the parent.
 - **More nesting is always worse.** Three levels, imitation-based back-adaptation and warm-started children
   all lose to flat EAS on CVRP200 (p < 1e-8).
-- **More budget has not changed the picture so far.** At 1,000 iterations, the first scaling seed puts
-  NACS-Lay at 1.02% and flat EAS-Lay at 0.98% (scaling still running).
+- **More budget does not help.** At 1,000 iterations, NACS-Lay ends at 1.04% against 0.98% for flat EAS-Lay
+  (W/T/L 44/0/84, p = 6e-5), so the deficit widens rather than closes.
 
 ## Method
 
@@ -60,7 +60,9 @@ The POMO prior is the EAS checkpoint trained on CVRP100.
   signed-rank tests:
   - at equal samples (same number of iterations);
   - at equal wall-clock (both arms cut at the faster arm's time).
-- **Hardware:** two NVIDIA A40s, one job per GPU. No other user's process ran on our GPUs during any test run.
+- **Hardware:** two NVIDIA A40s, one job per GPU.
+  - No other user's process ran on our GPUs during the 200-iteration runs.
+  - Two 1,000-iteration runs shared their GPU with another user's job (see *Scaling*).
 - **Reproduction check:** the original EAS-Lay code improves on sampling by 0.39% on Pilot A (15.64 vs 15.70).
   The EAS paper reports 0.38% on the full 10k-instance test set.
 
@@ -147,28 +149,42 @@ EAS with periodic incumbent resets.
 Each level-1 iteration is a full POMO rollout (8n samples), so 200 iterations leave room for only a handful of
 top-level iterations. NRPA, by contrast, relies on many cheap iterations at every level.
 
-## Scaling to 1,000 iterations (partial)
+## Scaling to 1,000 iterations
 
-Setup: the first 128 Pilot B instances, seeds 0–2. The outer loop is multiplied by 5, so the nested arms run
-10 children × 100 iterations. NACS-Lay is the best NACS arm on Pilot B at 200 iterations, excluding the shared
-and fresh ablations. 5 of 12 runs are done; the last should end around 22:00 on 7 December.
+At five times the budget, NACS-Lay still trails flat EAS-Lay on every seed. Relative to EAS-Lay, its gap is 5.8%
+larger at equal samples (W/T/L 44/0/84, p = 6e-5) and 6.0% larger at equal wall-clock (43/0/85, p = 4e-5). At
+200 iterations on the full Pilot B, the deficit was 2.1%, so more budget widens it.
 
-| Arm | Schedule | Seed 0 | Seed 1 | Seed 2 |
+Setup: the first 128 Pilot B instances, seeds 0–2, 1.6M sampled solutions per instance. The outer loop is
+multiplied by 5, so the nested arms run 10 children × 100 iterations. NACS-Lay is the best NACS arm on Pilot B
+at 200 iterations, excluding the shared and fresh ablations.
+
+| Arm | Schedule | Gap ± s.e. | Seeds 0 / 1 / 2 | Time per batch |
 |---|---|---|---|---|
-| eas-lay | flat, 1,000 | 0.98% | running | queued |
-| nacs-lay | 10×100, merge τ ≈ 1 | 1.02% | queued | queued |
-| eas-lora | flat, 1,000 | 1.08% | 1.10% | queued |
-| eas-restarts | 10 restarts × 100 | 1.89% | running | queued |
+| eas-lay | flat, 1,000 | **0.98 ± 0.01%** | 0.98 / 0.99 / 0.96% | 2,891 s |
+| nacs-lay | 10×100, merge τ ≈ 1 | 1.04 ± 0.01% | 1.02 / 1.03 / 1.06% | 2,913 s |
+| eas-lora | flat, 1,000 | 1.09 ± 0.01% | 1.08 / 1.10 / 1.09% | 2,752 s |
+| eas-restarts | 10 restarts × 100 | 1.91 ± 0.01% | 1.89 / 1.93 / 1.91% | 2,785 s |
+
+![Pilot B, 1,000 iterations, anytime curves vs samples](scale_B_samples.png)
+
+- **Where NACS-Lay falls behind.** It drops below EAS-Lay at the first switch between children (160k samples).
+  It then runs parallel to EAS-Lay without catching up, with a small bend at each later switch.
+- **NACS-Lay vs EAS-LoRA.** NACS-Lay beats flat EAS-LoRA by 3.6% at equal wall-clock, but not significantly
+  (70/0/58, p = 0.06). That comparison measures the adapter, not the nesting: EAS-Lay beats EAS-LoRA by 9.2%.
+- **Contention.** Seed 2 of EAS-LoRA and of restarts shared GPU 0 with another user's job (up to 6.2 GB) for
+  15% and 28% of their run time. They took 5 and 11 minutes longer than seeds 0–1. This slightly handicaps those
+  two arms at equal wall-clock; it does not affect NACS-Lay vs EAS-Lay.
 
 ## Decision
 
-The decision is no-go: NACS in its current form is dropped, and the final evaluation sets were not run. The
-go/no-go rule in plan §4.6 was fixed before any results came in:
+The decision is no-go: NACS in its current form is dropped, and the final evaluation sets were not run. All
+experiments finished on 7 December 2026. The go/no-go rule in plan §4.6 was fixed before any results came in:
 
 | Outcome | Criterion | Result |
 |---|---|---|
 | Go | The best NACS-LoRA beats both EAS-LoRA and EAS-Lay at equal wall-clock on Pilot B (p < 0.01, ≥ 10% relative gap reduction), and also beats restarts | Not met: −5.3% vs EAS-LoRA and −15.1% vs EAS-Lay, both significant in the wrong direction |
-| Inconclusive | NACS wins only at the 1,000-iteration budget | Not met on the first scaling seed; final check when scaling ends |
+| Inconclusive | NACS wins only at the 1,000-iteration budget | Not met: NACS-Lay is 6.0% worse than EAS-Lay at equal wall-clock (p = 4e-5) |
 | No-go | NACS-shared ≈ NACS-LoRA ≈ EAS with restarts | Not literally met: NACS beats restarts, but only because the tuned NACS is barely nested |
 
 In substance, nesting adds a cost and no benefit. The plan's fallback is the multi-objective

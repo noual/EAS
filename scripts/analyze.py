@@ -308,8 +308,9 @@ def main():
                         arms=arms)
             out.append(f"![scale {suf}](scale_B_{suf}.png)\n")
 
-    cont = meta[meta.contention > 0]
-    out.append("## GPU contention\n\n" + (md(cont[["set", "arm", "seed", "contention", "contention_samples", "gpu"]])
+    allmeta = pd.concat([meta.assign(phase="main")] + ([smeta.assign(phase="scale")] if smeta is not None and len(smeta) else []))
+    cont = allmeta[allmeta.contention > 0]
+    out.append("## GPU contention\n\n" + (md(cont[["phase", "set", "arm", "seed", "contention", "contention_samples", "gpu"]])
                                           if len(cont) else "No run saw another user's process on its GPU.") + "\n")
     out.append("## Go / no-go (plan 4.6)\n\n" + verdict(pt, pe, spt, mt) + "\n")
     open(os.path.join(a.results, "summary.md"), "w").write("\n".join(out))
